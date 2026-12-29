@@ -1,0 +1,178 @@
+namespace totp
+
+/// One thing wrong with a secret or a code someone handed you.
+pub struct Malformed {
+    pub text: str,
+    pub position: u64,
+    pub reason: str,
+}
+
+pub fn Malformed.at(text: str, position: u64, reason: str) -> Malformed {
+    Malformed { text: text.clone(), position, reason: reason.clone() }
+}
+
+pub fn Malformed.describe(m: Malformed) -> str {
+    "not a code: ${m.reason} at position ${std.text.show(m.position)} (in \"${m.text}\")"
+}
+
+const BASE32: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+/// Read a base32 secret the way an authenticator app writes one: uppercase,
+/// case-insensitive, spaces and padding ignored.
+pub fn secret_bytes(secret: str) -> Vec<u8> fails { Malformed } {
+    let out = Vec.new<u8>()
+    let buffer: u64 = 0
+    let bits: u64 = 0
+    let i: u64 = 0
+    let len = secret.len()
+    while i < len {
+        let b = secret.byte(i)
+        if b == 32 || b == 45 || b == 61 {
+            i += 1
+            continue
+        }
+        let value = value_of(b) ?? 255
+        if value == 255 {
+            fail Malformed.at(secret, i, "expected a character of the base32 alphabet")
+        }
+        buffer = (buffer << 5) | value
+        bits += 5
+        if bits >= 8 {
+            bits -= 8
+            out.push(((buffer >> bits) & 255).to_u8())
+        }
+        i += 1
+    }
+    if out.is_empty() {
+        fail Malformed.at(secret, 0, "the secret is empty")
+    }
+    out
+}
+
+fn value_of(b: u8) -> Option<u64> {
+    let upper = b
+    if upper >= 97 && upper <= 122 {
+        upper = b - 32
+    }
+    let i: u64 = 0
+    while i < 32 {
+        if BASE32.byte(i) == upper {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+/// The code for a counter, as RFC 4226 defines it.
+pub fn hotp(secret: Vec<u8>, counter: u64, digits: u64) -> str {
+    let message = Vec.new<u8>()
+    let shift = 56
+    while true {
+        message.push(((counter >> shift) & 255).to_u8())
+        if shift == 0 {
+            break
+        }
+        shift -= 8
+    }
+    let mac = std.crypto.hmac_sha1(secret, message)
+    let offset = (mac[19] & 15).to_u64()
+    let value = ((mac[offset].to_u64() & 127) << 24)
+        | (mac[offset + 1].to_u64() << 16)
+        | (mac[offset + 2].to_u64() << 8)
+        | mac[offset + 3].to_u64()
+    let modulo = pow10(digits)
+    pad(value % modulo, digits)
+}
+
+fn pow10(digits: u64) -> u64 {
+    let out: u64 = 1
+    let i: u64 = 0
+    while i < digits {
+        out *= 10
+        i += 1
+    }
+    out
+}
+
+fn pad(value: u64, digits: u64) -> str {
+    let text = std.text.show(value)
+    let out = ""
+    let missing = if digits > text.len() { digits - text.len() } else { 0 }
+    let i: u64 = 0
+    while i < missing {
+        out.push("0")
+        i += 1
+    }
+    out.push(text)
+    out
+}
+
+/// The code for a moment, in seconds since the epoch. Thirty seconds a step
+/// and six digits, which is what almost every authenticator app uses.
+pub fn totp(secret: str, unix_seconds: u64) -> str fails { Malformed } {
+    totp_with(secret, unix_seconds, 30, 6)?
+}
+
+/// The same, with the period and the digit count you choose.
+pub fn totp_with(secret: str, unix_seconds: u64, period: u64, digits: u64) -> str fails { Malformed } {
+    if period == 0 {
+        fail Malformed.at(secret, 0, "the period must be more than zero")
+    }
+    if digits < 6 || digits > 10 {
+        fail Malformed.at(secret, 0, "the digit count must be 6 to 10")
+    }
+    let bytes = secret_bytes(secret)?
+    hotp(bytes, unix_seconds / period, digits)
+}
+
+/// Whether a code the user typed is the right one now, or within `window`
+/// steps either side of now.
+///
+/// The comparison takes the same time whether the code is wrong at the first
+/// digit or the last.
+pub fn verify(secret: str, code: str, unix_seconds: u64, window: u64) -> bool {
+    let digits = code.len()
+    if digits < 6 || digits > 10 {
+        return false
+    }
+    let bytes = secret_bytes(secret) ?? Vec.new<u8>()
+    if bytes.is_empty() {
+        return false
+    }
+    let step = unix_seconds / 30
+    let offset: u64 = 0
+    while offset <= window {
+        if matches(bytes, step + offset, code) {
+            return true
+        }
+        if offset > 0 && step >= offset {
+            if matches(bytes, step - offset, code) {
+                return true
+            }
+        }
+        offset += 1
+    }
+    false
+}
+
+fn matches(secret: Vec<u8>, counter: u64, code: str) -> bool {
+    let candidate = hotp(secret, counter, code.len())
+    if candidate.len() != code.len() {
+        return false
+    }
+    let diff: u64 = 0
+    let i: u64 = 0
+    while i < candidate.len() {
+        if candidate.byte(i) != code.byte(i) {
+            diff += 1
+        }
+        i += 1
+    }
+    diff == 0
+}
+
+/// The `otpauth://` uri an authenticator app scans.
+pub fn otpauth_uri(issuer: str, account: str, secret: str) -> str {
+    "otpauth://totp/${issuer}:${account}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30"
+}

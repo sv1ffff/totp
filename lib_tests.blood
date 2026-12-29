@@ -1,0 +1,89 @@
+namespace totp
+
+const SECRET: str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+test "the secret decodes to the bytes the rfc uses" {
+    let bytes = secret_bytes(SECRET) ?? Vec.new<u8>()
+    assert bytes.len() == 20
+    assert bytes[0] == 49
+    assert bytes[1] == 50
+    assert bytes[19] == 48
+}
+
+test "spaces, dashes, padding and lowercase are all fine" {
+    let plain = secret_bytes("gezd gnbv gy3t qojq gezd gnbv gy3t qojq") ?? Vec.new<u8>()
+    let padded = secret_bytes("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ====") ?? Vec.new<u8>()
+    let clean = secret_bytes(SECRET) ?? Vec.new<u8>()
+    assert plain.len() == clean.len()
+    assert padded.len() == clean.len()
+    assert plain[0] == clean[0]
+    assert padded[0] == clean[0]
+}
+
+test "the rfc 6238 test vectors come out exactly" {
+    assert (totp_with(SECRET, 59, 30, 8) ?? "") == "94287082"
+    assert (totp_with(SECRET, 1111111109, 30, 8) ?? "") == "07081804"
+    assert (totp_with(SECRET, 1111111111, 30, 8) ?? "") == "14050471"
+    assert (totp_with(SECRET, 1234567890, 30, 8) ?? "") == "89005924"
+    assert (totp_with(SECRET, 2000000000, 30, 8) ?? "") == "69279037"
+    assert (totp_with(SECRET, 20000000000, 30, 8) ?? "") == "65353130"
+}
+
+test "six digits are the last six of eight" {
+    assert (totp(SECRET, 59) ?? "") == "287082"
+    assert (totp(SECRET, 1111111109) ?? "") == "081804"
+}
+
+test "the code changes when the step changes" {
+    let now = totp(SECRET, 1111111109) ?? ""
+    let later = totp(SECRET, 1111111109 + 30) ?? ""
+    assert now != later
+}
+
+test "a code is accepted now and one step either side within the window" {
+    let at: u64 = 1234567890
+    let code = totp(SECRET, at) ?? ""
+    assert verify(SECRET, code, at, 0)
+    assert verify(SECRET, code, at + 30, 1)
+    assert verify(SECRET, code, at - 30, 1)
+    assert !verify(SECRET, code, at + 60, 1)
+}
+
+test "a wrong code is refused" {
+    assert !verify(SECRET, "000000", 1234567890, 1)
+    assert !verify(SECRET, "12345", 1234567890, 1)
+    assert !verify(SECRET, "", 1234567890, 1)
+}
+
+test "a bad secret says where it went wrong" {
+    let outcome: Result<Vec<u8>, Malformed> = try secret_bytes("GEZD1")
+    if outcome is .Err(bad) {
+        assert bad.position == 4
+        assert bad.reason == "expected a character of the base32 alphabet"
+        return
+    }
+    assert false
+}
+
+test "an empty secret is refused" {
+    let outcome: Result<Vec<u8>, Malformed> = try secret_bytes("")
+    if outcome is .Err(bad) {
+        assert bad.reason == "the secret is empty"
+        return
+    }
+    assert false
+}
+
+test "the uri an authenticator scans" {
+    let uri = otpauth_uri("Blood", "sara@example.com", SECRET)
+    assert uri == "otpauth://totp/Blood:sara@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Blood&algorithm=SHA1&digits=6&period=30"
+}
+
+test "the digit count is checked" {
+    let too_few: Result<str, Malformed> = try totp_with(SECRET, 59, 30, 4)
+    if too_few is .Err(bad) {
+        assert bad.reason == "the digit count must be 6 to 10"
+    } else {
+        assert false
+    }
+}

@@ -1,0 +1,13 @@
+namespace totp
+
+/// The code the README prints: the rfc test secret, at the rfc's own moment.
+pub fn demo() -> str {
+    let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    let out = ""
+    out.push("${totp(secret, 59) ?? ""}")
+    out.push("\n")
+    out.push("${totp_with(secret, 1111111109, 30, 8) ?? ""}")
+    out.push("\n")
+    out.push(otpauth_uri("Blood", "sara@example.com", secret))
+    out
+}
