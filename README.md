@@ -1,5 +1,7 @@
 # totp
 
+[![BloodPkg](https://bloodpkg.org/badge/sv1ffff/totp.svg)](https://bloodpkg.org/pkg/sv1ffff/totp/)
+
 Time-based one-time passwords: the six digits an authenticator app shows.
 
 ```
